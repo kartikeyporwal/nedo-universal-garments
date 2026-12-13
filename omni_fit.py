@@ -106,13 +106,50 @@ def ring(mesh, loop, center, u, v):
 
 
 def layout(mesh, role):
-    loops = boundaries(mesh)
-    if len(loops) != (3 if role == "bottom" else 4):
+    detected = mesh.metadata.get("openings")
+    loops = list(detected.values()) if detected else boundaries(mesh)
+    if len(loops) != {"skirt": 2, "bottom": 3, "jacket": 3}.get(role, 4):
         raise ValueError(f"Cannot identify {role} openings: {[len(loop) for loop in loops]}")
     v = mesh.vertices
     pos = np.zeros_like(v)
     hood = False
-    if role == "bottom":
+    if role == "jacket":
+        left, right, front = loops
+        # Trace from the back of the collar around the open placket and hem.
+        border = v[front]
+        back = np.argmax(border[:, 1] - 0.35 * border[:, 2])
+        front = np.roll(front, -back)
+        border = v[front]
+        steps = np.linalg.norm(np.roll(border, -1, axis=0) - border, axis=1)
+        arc = (np.cumsum(steps) - steps) / steps.sum()
+        height = np.clip(np.ptp(border[:, 1]) * 0.88, 0.34, 0.68)
+        hem_y = 0.548 - height
+        theta = np.linspace(-np.pi / 2, 1.22, 40)
+        collar = np.column_stack(
+            [0.128 * np.cos(theta), np.full(40, 0.575), 0.109 * np.sin(theta) - 0.05]
+        )
+        theta = np.linspace(1.35, -np.pi / 2, 64)
+        hem = np.column_stack([0.195 * np.cos(theta), np.full(64, hem_y), 0.17 * np.sin(theta) - 0.025])
+        side = np.vstack([collar, [0.045, 0.38, 0.161], [0.044, 0.24, 0.147], hem])
+        outline = np.vstack([side, side[-2::-1] * [-1, 1, 1]])
+        t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(outline, axis=0), axis=1))]
+        pos[front] = np.column_stack([np.interp(arc, t / t[-1], c) for c in outline.T])
+        for sign, loop in zip([-1, 1], [left, right]):
+            width = np.clip(0.9 * np.linalg.norm(v[loop].mean(0) - [0, 1.41, 0]), 0.26, 0.54)
+            pos[loop] = ring(
+                mesh, loop, [sign * width, 0.466, -0.062], [0, 0.084, 0], [0, 0, -sign * 0.084]
+            )
+        anchors = []
+    elif role == "skirt":
+        hem, waist = loops
+        length = np.clip(v[waist, 1].mean() - v[hem, 1].mean(), 0.15, 0.94)
+        radius = np.clip(np.ptp(v[hem], axis=0).max() * 0.45, 0.18, 0.36)
+        pos[hem] = ring(
+            mesh, hem, [0, 0.145 - 0.9 * length, -0.03], [radius, 0, 0], [0, 0, -radius * 0.86]
+        )
+        pos[waist] = ring(mesh, waist, [0, 0.145, -0.025], [0.143, 0, 0], [0, 0, 0.109])
+        anchors = waist[::2]
+    elif role == "bottom":
         left, right, waist = loops
         legs = sorted([left, right], key=lambda loop: v[loop, 0].mean())
         hem = 0.145 - 0.88 * (v[waist, 1].mean() - v[legs[0], 1].mean())
@@ -122,7 +159,7 @@ def layout(mesh, role):
         anchors = waist[::2]
     else:
         neck = loops[-1]
-        hem = max(loops[:-1], key=len)
+        hem = loops[0] if detected else max(loops[:-1], key=len)
         a, b = [loop for loop in loops[:-1] if loop is not hem]
         arms = sorted([a, b], key=lambda loop: v[loop, 0].mean())
         y = 0.105 if role == "top" else 0.46 - 0.9 * (1.32 - v[hem, 1].mean())
@@ -133,6 +170,10 @@ def layout(mesh, role):
         if hood:
             pos[neck] = ring(mesh, neck, [0, 0.642, 0.093], [0.10, 0, 0], [0, -0.12, 0])
         length = 0.16 + 0.9 * max(0, 1.335 - 0.5 * (v[a, 1].mean() + v[b, 1].mean()))
+        if detected:
+            # A T-posed sleeve extends sideways instead of downwards.
+            span = 0.5 * abs(v[b, 0].mean() - v[a, 0].mean())
+            length = np.clip(max(length, 0.91 * span), 0.16, 0.54)
         if 0.21 < length < 0.27:
             length = 0.29
         cuff = np.interp(length, [0.18, 0.46], [0.08, 0.052])
@@ -191,19 +232,24 @@ def inflate(mesh, role):
     scatter = csr_matrix(
         (np.ones(f.size), (f.ravel(), np.repeat(np.arange(len(f)), 3))), shape=(len(p), len(f))
     )
-    for step in range(240):
+    # Dense fabric needs a slower expansion to keep the sleeve interiors open.
+    dense = "openings" in mesh.metadata and len(p) > 7000
+    for _ in range(420 if dense else 240):
         a, b, c = p[f].transpose(1, 0, 2)
         normal = scatter @ np.cross(b - a, c - a)
         normal = avg @ (avg @ normal)
-        if role == "top" and np.ptp(p[:, 0]) > 0.8:
+        if dense or role == "top" and np.ptp(p[:, 0]) > 0.8:
             normal = avg @ (avg @ normal)
         normal /= np.maximum(1e-12, np.linalg.norm(normal, axis=1, keepdims=True))
         gap = envelope(p, role == "bottom", hood)
+        if role == "jacket":
+            gap -= 0.032
         smooth = avg @ p - p
         smooth -= 0.14 * normal * (normal * smooth).sum(1, keepdims=True)
-        update = 0.85 * smooth - normal * np.clip(gap[:, None] * 0.35, -0.003, 0.003)
+        speed = 0.00125 if dense else 0.003
+        update = 0.85 * smooth - normal * np.clip(gap[:, None] * 0.35, -speed, speed)
         p[free] += update[free]
-    if role != "bottom":
+    if role not in ("bottom", "skirt"):
         anchors = [
             np.linalg.norm(p - [s * 0.112, 0.538, z], axis=1).argmin()
             for s in [-1, 1]

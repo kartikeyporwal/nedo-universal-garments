@@ -1,6 +1,6 @@
 # OmniFabric clothing on NeDO human motions
 
-[All ten outfits on rumba](outputs/omnifabric-outfits.mp4) · [Six motions with o03](outputs/omnifabric-motions.mp4) · [s04 kick](outputs/omni-s04-kick/dressed.mp4) · [Run measurements](outputs/omnifabric-audit.csv)
+This workflow uses the ten OmniFabric presets. For other mesh files and multi-file outfits, use the [general garment importer](GARMENTS.md). Local videos and audit results are generated in `outputs/` and are excluded from Git.
 
 Run these commands from the nedo repository. The supplied workspace has .venv, 3d_clothes_examples and nedo-examples alongside it. Inference requires CUDA and uses checkpoints/2026-12-05.pt. The converter calls infer.py without changing NeDO or retraining the model.
 

@@ -1,4 +1,15 @@
-# Neural Deformable Optimizer
+# NeDO Universal Garments
+
+Import clothing from OBJ, GLB, glTF, PLY, STL or OFF, fit it to a moving human body and simulate it with NeDO. Start with the [garment converter guide](GARMENTS.md) or the [OmniFabric batch workflow](OMNIFABRIC.md).
+
+```bash
+python simulate.py --garment dress.glb --stage inspect
+python simulate.py --garment dress.glb --motion rumba --output outputs/dress
+```
+
+This fork adds garment preparation and rendering tools. The original NeDO project and its installation instructions follow.
+
+## Neural Deformable Optimizer
 
 Jingyu Zhou\*, Chenyang Zhou\*, Junjie Cao†, Miles Macklin, Anka He Chen†
 

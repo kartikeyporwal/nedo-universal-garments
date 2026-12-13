@@ -86,7 +86,7 @@ def fit(mesh, points, body):
     return points
 
 
-def prepare(path, motion, folder, pose_template=None, seconds=None):
+def prepare(path, motion, folder, pose_template=None, seconds=None, *, garments=None):
     data = dict(np.load(ROOT.parent / "nedo-examples" / motion / "body.npz"))
     times = data["timestamps"] - data["timestamps"][0]
     if seconds is not None:
@@ -105,7 +105,14 @@ def prepare(path, motion, folder, pose_template=None, seconds=None):
 
     # Keep the original drape when armholes already match the T pose.
     direct = path.stem in ("s01", "s04", "s05")
-    if direct and not smpl:
+    long_pants = path.stem in ("o01", "o02")
+    if garments is not None:
+        long_pants = any(role == "bottom" and mesh.extents[1] > 0.75 for role, (mesh, _) in garments)
+        mesh, display, points, anchors, labels = combine(garments, body)
+        if not np.isfinite(points).all():
+            raise ValueError("Fitting produced invalid positions. Check the garment openings and units.")
+        rest = mesh.vertices
+    elif direct and not smpl:
         if path.stem == "s04" and pose_template is None:
             pose_template = path.with_name("s01.glb")
         mesh, display = read_dress(path)
@@ -185,7 +192,7 @@ def prepare(path, motion, folder, pose_template=None, seconds=None):
     )
     plan["material"].update(tri_ke=32.0, tri_ka=50.0, edge_ke=0.0005)
     plan["solver"].update(iterations=16, query_radius=0.012, filter_rings=2)
-    if motion == "kick" or path.stem in ("o01", "o02"):
+    if motion == "kick" or long_pants:
         # Resolve the fast leg swing at twice the time resolution.
         plan["physics"]["dt"] = 1 / 600
         plan["save_stride"] = 20
@@ -269,6 +276,24 @@ def render(folder, size=800):
     print(video)
 
 
+def simulate(folder):
+    os.environ.setdefault("TRITON_CACHE_DIR", str(ROOT / ".cache/triton"))
+    os.environ.setdefault("WARP_CACHE_PATH", str(ROOT / ".cache/warp"))
+    subprocess.run(
+        [
+            sys.executable,
+            ROOT / "infer.py",
+            "--config",
+            folder / "scene.yaml",
+            "--weights",
+            ROOT / "checkpoints/2026-12-05.pt",
+            "--output",
+            folder / "simulation",
+        ],
+        check=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("garments", nargs="+", type=Path, help="One or more GLB outfits")
@@ -302,21 +327,7 @@ def main():
         if args.stage in ("all", "prepare"):
             prepare(path, args.motion, folder, args.pose_template, args.seconds)
         if args.stage in ("all", "simulate"):
-            os.environ.setdefault("TRITON_CACHE_DIR", str(ROOT / ".cache/triton"))
-            os.environ.setdefault("WARP_CACHE_PATH", str(ROOT / ".cache/warp"))
-            subprocess.run(
-                [
-                    sys.executable,
-                    ROOT / "infer.py",
-                    "--config",
-                    folder / "scene.yaml",
-                    "--weights",
-                    ROOT / "checkpoints/2026-12-05.pt",
-                    "--output",
-                    folder / "simulation",
-                ],
-                check=True,
-            )
+            simulate(folder)
         if args.stage in ("all", "render"):
             render(folder, args.size)
 

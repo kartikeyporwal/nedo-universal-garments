@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 train = ["smplx>=0.1.28"]
+garments = ["pillow", "rtree", "networkx"]
 render = ["pyvista", "imageio-ffmpeg"]
 
 [tool.setuptools.packages.find]
